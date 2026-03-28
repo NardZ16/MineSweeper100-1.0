@@ -1,0 +1,5 @@
+{
+  "name": "Minesweeper 100",
+  "description": "A classic Minesweeper game with 100 levels of increasing difficulty, optimized for mobile devices with a retro Windows 95 aesthetic.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,22 @@
+{
+  "name": "Minesweeper 100",
+  "short_name": "Minesweeper",
+  "description": "A classic Minesweeper game with 100 levels and an Arcade mode.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#008080",
+  "theme_color": "#008080",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "https://api.dicebear.com/7.x/icons/svg?seed=minesweeper&backgroundColor=c0c0c0",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "https://api.dicebear.com/7.x/icons/svg?seed=minesweeper&backgroundColor=c0c0c0",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ]
+}
