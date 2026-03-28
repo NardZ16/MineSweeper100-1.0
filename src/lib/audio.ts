@@ -12,7 +12,7 @@ export const initAudio = () => {
   }
 };
 
-const playTone = (freq: number, type: OscillatorType, duration: number, vol: number = 0.1, sweepFreq?: number) => {
+const playTone = (freq: number, type: OscillatorType, duration: number, vol: number = 0.1, sweepFreq?: number, sweepTime?: number) => {
   if (!audioCtx) return;
   try {
     const osc = audioCtx.createOscillator();
@@ -21,11 +21,13 @@ const playTone = (freq: number, type: OscillatorType, duration: number, vol: num
     
     osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
     if (sweepFreq) {
-      osc.frequency.exponentialRampToValueAtTime(sweepFreq, audioCtx.currentTime + duration);
+      osc.frequency.exponentialRampToValueAtTime(sweepFreq, audioCtx.currentTime + (sweepTime || duration));
     }
     
+    // 8-bit style sharp envelope
     gain.gain.setValueAtTime(vol, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime + duration * 0.8);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
     
     osc.connect(gain);
     gain.connect(audioCtx.destination);
@@ -37,24 +39,29 @@ const playTone = (freq: number, type: OscillatorType, duration: number, vol: num
   }
 };
 
-export const playReveal = () => playTone(600, 'sine', 0.1, 0.05, 300);
-export const playFlag = () => playTone(1200, 'square', 0.05, 0.03);
-export const playUnflag = () => playTone(600, 'square', 0.05, 0.03);
+export const playReveal = () => playTone(880, 'square', 0.05, 0.05); // High short blip
+export const playFlag = () => playTone(440, 'square', 0.08, 0.05, 880, 0.04); // Ascending blip
+export const playUnflag = () => playTone(880, 'square', 0.08, 0.05, 440, 0.04); // Descending blip
 
 export const playCombo = (combo: number) => {
-  // Pitch goes up with combo, creating excitement
-  const baseFreq = Math.min(300 + (combo * 25), 2000); 
-  playTone(baseFreq, 'triangle', 0.15, 0.08, baseFreq * 1.5);
+  // 8-bit coin/combo sound: rapid ascending arpeggio effect
+  const baseFreq = 440 + (combo * 50);
+  playTone(baseFreq, 'square', 0.05, 0.05);
+  setTimeout(() => playTone(baseFreq * 1.5, 'square', 0.1, 0.05), 50);
 };
 
 export const playExplosion = () => {
   if (!audioCtx) return;
   try {
-    const bufferSize = audioCtx.sampleRate * 0.5;
+    // 8-bit explosion: low square wave sweep + noise
+    playTone(150, 'sawtooth', 0.3, 0.1, 40, 0.3);
+    
+    const bufferSize = audioCtx.sampleRate * 0.3;
     const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
     const data = buffer.getChannelData(0);
+    // Crunchier noise by stepping
     for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
+      data[i] = (Math.random() * 2 - 1) > 0 ? 1 : -1; // 1-bit noise
     }
     
     const noise = audioCtx.createBufferSource();
@@ -62,12 +69,12 @@ export const playExplosion = () => {
     
     const filter = audioCtx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1000, audioCtx.currentTime);
-    filter.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.5);
+    filter.frequency.setValueAtTime(800, audioCtx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.3);
     
     const gain = audioCtx.createGain();
-    gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+    gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
     
     noise.connect(filter);
     filter.connect(gain);
@@ -81,12 +88,21 @@ export const playExplosion = () => {
 
 export const playWin = () => {
   if (!audioCtx) return;
-  const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
-  notes.forEach((freq, i) => {
-    setTimeout(() => playTone(freq, 'square', 0.15, 0.05), i * 120);
+  // 8-bit victory fanfare
+  const notes = [
+    { f: 523.25, d: 0.1 }, // C5
+    { f: 523.25, d: 0.1 }, // C5
+    { f: 523.25, d: 0.1 }, // C5
+    { f: 698.46, d: 0.3 }, // F5
+    { f: 587.33, d: 0.3 }, // D5
+    { f: 523.25, d: 0.1 }, // C5
+    { f: 587.33, d: 0.1 }, // D5
+    { f: 698.46, d: 0.4 }, // F5
+  ];
+  
+  let time = 0;
+  notes.forEach((note) => {
+    setTimeout(() => playTone(note.f, 'square', note.d * 0.8, 0.05), time * 1000);
+    time += note.d;
   });
-  setTimeout(() => {
-    playTone(1046.50, 'square', 0.3, 0.05);
-    playTone(1318.51, 'square', 0.3, 0.05); // E6
-  }, 480);
 };
