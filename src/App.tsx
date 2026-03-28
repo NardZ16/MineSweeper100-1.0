@@ -83,9 +83,9 @@ export default function App() {
   const [maxUnlockedLevel, setMaxUnlockedLevel] = useState(1);
   
   const [currentLevel, setCurrentLevel] = useState(1);
-  const [gameMode, setGameMode] = useState<'campaign' | 'arcade'>('campaign');
+  const [gameMode, setGameMode] = useState<'campaign' | 'arcade' | 'roguelite'>('campaign');
   
-  const config = gameMode === 'arcade' ? ARCADE_CONFIG : (LEVELS[currentLevel - 1] || LEVELS[LEVELS.length - 1]);
+  const config = gameMode === 'arcade' ? ARCADE_CONFIG : gameMode === 'roguelite' ? { rows: 12, cols: 12, mines: Math.min(40, 15 + currentLevel * 2) } : (LEVELS[currentLevel - 1] || LEVELS[LEVELS.length - 1]);
   
   const [grid, setGrid] = useState<Cell[][]>([]);
   const [status, setStatus] = useState<GameStatus>('idle');
@@ -93,7 +93,7 @@ export default function App() {
   const [time, setTime] = useState(0);
   const [isMouseDown, setIsMouseDown] = useState(false);
   const [isCellMouseDown, setIsCellMouseDown] = useState(false);
-  const [mode, setMode] = useState<'dig' | 'flag'>('dig');
+  const [mode, setMode] = useState<'dig' | 'flag' | 'radar'>('dig');
   
   const [shakeLevel, setShakeLevel] = useState<0 | 1 | 2>(0);
   const [combo, setCombo] = useState(0);
@@ -102,6 +102,13 @@ export default function App() {
   // Arcade Mode State
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
+  
+  // Roguelite Mode State
+  const [hp, setHp] = useState(3);
+  const [maxHp, setMaxHp] = useState(3);
+  const [shields, setShields] = useState(0);
+  const [gold, setGold] = useState(0);
+  const [radars, setRadars] = useState(1);
   
   const timerRef = useRef<number | null>(null);
   const lastRevealRef = useRef<number>(0);
@@ -192,16 +199,22 @@ export default function App() {
     if (timerRef.current) clearInterval(timerRef.current);
   }, []);
 
-  const startGame = (level: number, mode: 'campaign' | 'arcade' = 'campaign', isNewGame = true) => {
+  const startGame = (level: number, mode: 'campaign' | 'arcade' | 'roguelite' = 'campaign', isNewGame = true) => {
     initAudio();
     setGameMode(mode);
     if (mode === 'arcade' && isNewGame) {
       setScore(0);
       setLives(3);
+    } else if (mode === 'roguelite' && isNewGame) {
+      setHp(3);
+      setMaxHp(3);
+      setShields(0);
+      setGold(0);
+      setRadars(1);
     }
     setCurrentLevel(level);
     setAppState('playing');
-    initGrid(mode === 'arcade' ? ARCADE_CONFIG : LEVELS[level - 1]);
+    initGrid(mode === 'arcade' ? ARCADE_CONFIG : mode === 'roguelite' ? { rows: 12, cols: 12, mines: Math.min(40, 15 + level * 2) } : LEVELS[level - 1]);
   };
 
   useEffect(() => {
@@ -217,7 +230,7 @@ export default function App() {
     };
   }, [status]);
 
-  const placeMines = (firstRow: number, firstCol: number, cfg: LevelConfig, currentGrid: Cell[][]) => {
+  const placeMines = (firstRow: number, firstCol: number, cfg: LevelConfig | { rows: number, cols: number, mines: number }, currentGrid: Cell[][]) => {
     let minesPlaced = 0;
     const newGrid = currentGrid.map((r) => r.map((c) => ({ ...c })));
 
@@ -272,6 +285,28 @@ export default function App() {
     let revealedCount = 0;
 
     if (newGrid[r][c].isMine) {
+      if (gameMode === 'roguelite') {
+        if (shields > 0) {
+          setShields(s => s - 1);
+          newGrid[r][c].state = 'revealed';
+          newGrid[r][c].isExploded = true;
+          setGrid(newGrid);
+          playExplosion();
+          triggerShake(1);
+          return;
+        } else if (hp > 1) {
+          setHp(h => h - 1);
+          newGrid[r][c].state = 'revealed';
+          newGrid[r][c].isExploded = true;
+          setGrid(newGrid);
+          playExplosion();
+          triggerShake(2);
+          return;
+        } else {
+          setHp(0);
+        }
+      }
+
       playExplosion();
       triggerShake(2);
       newGrid[r][c].isExploded = true;
@@ -324,6 +359,10 @@ export default function App() {
     }
 
     setGrid(newGrid);
+    if (gameMode === 'roguelite') {
+      const goldMultiplier = 1 + Math.floor(combo / 5) * 0.5;
+      setGold(g => g + Math.floor(revealedCount * goldMultiplier));
+    }
     handleCombo(revealedCount);
     checkWinCondition(newGrid);
   };
@@ -349,6 +388,67 @@ export default function App() {
     }
 
     setGrid(newGrid);
+  };
+
+  const handleRadar = (r: number, c: number) => {
+    if (status !== 'playing' || radars <= 0) return;
+    
+    setRadars(prev => prev - 1);
+    setMode('dig'); // Switch back to dig mode after using radar
+    playReveal();
+    
+    const newGrid = [...grid.map(row => [...row])];
+    let revealedCount = 0;
+    
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr >= 0 && nr < config.rows && nc >= 0 && nc < config.cols) {
+          const cell = newGrid[nr][nc];
+          if (cell.state === 'hidden') {
+            if (cell.isMine) {
+              cell.state = 'flagged';
+              setMinesLeft(m => m - 1);
+            } else {
+              cell.state = 'revealed';
+              revealedCount++;
+              
+              if (cell.neighborMines === 0) {
+                const stack: number[][] = [[nr, nc]];
+                while (stack.length > 0) {
+                  const [currR, currC] = stack.pop()!;
+                  for (let ddr = -1; ddr <= 1; ddr++) {
+                    for (let ddc = -1; ddc <= 1; ddc++) {
+                      const nnr = currR + ddr;
+                      const nnc = currC + ddc;
+                      if (nnr >= 0 && nnr < config.rows && nnc >= 0 && nnc < config.cols) {
+                        const nCell = newGrid[nnr][nnc];
+                        if (nCell.state === 'hidden' && !nCell.isMine) {
+                          nCell.state = 'revealed';
+                          revealedCount++;
+                          if (nCell.neighborMines === 0) {
+                            stack.push([nnr, nnc]);
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    
+    setGrid(newGrid);
+    if (gameMode === 'roguelite') {
+      const goldMultiplier = 1 + Math.floor(combo / 5) * 0.5;
+      setGold(g => g + Math.floor(revealedCount * goldMultiplier));
+    }
+    handleCombo(revealedCount);
+    checkWinCondition(newGrid);
   };
 
   const handleChord = (e: React.MouseEvent | null, r: number, c: number) => {
@@ -394,6 +494,26 @@ export default function App() {
       }
 
       if (hitMine) {
+        if (gameMode === 'roguelite') {
+          if (shields > 0) {
+            setShields(s => s - 1);
+            setGrid(newGrid);
+            playExplosion();
+            triggerShake(1);
+            checkWinCondition(newGrid);
+            return;
+          } else if (hp > 1) {
+            setHp(h => h - 1);
+            setGrid(newGrid);
+            playExplosion();
+            triggerShake(2);
+            checkWinCondition(newGrid);
+            return;
+          } else {
+            setHp(0);
+          }
+        }
+
         triggerShake(2);
         setCombo(0);
         for (let ir = 0; ir < config.rows; ir++) {
@@ -409,6 +529,9 @@ export default function App() {
         }
         setGrid(newGrid);
         setStatus('lost');
+        if (gameMode === 'arcade') {
+          setLives(l => l - 1);
+        }
       } else {
         const stack: number[][] = [];
         for (let dr = -1; dr <= 1; dr++) {
@@ -448,6 +571,10 @@ export default function App() {
           }
         }
         setGrid(newGrid);
+        if (gameMode === 'roguelite') {
+          const goldMultiplier = 1 + Math.floor(combo / 5) * 0.5;
+          setGold(g => g + Math.floor(revealedCount * goldMultiplier));
+        }
         handleCombo(revealedCount);
         checkWinCondition(newGrid);
       }
@@ -455,24 +582,27 @@ export default function App() {
   };
 
   const checkWinCondition = (currentGrid: Cell[][]) => {
-    let hiddenCount = 0;
+    let safeUnrevealed = 0;
     for (let r = 0; r < config.rows; r++) {
       for (let c = 0; c < config.cols; c++) {
-        if (currentGrid[r][c].state !== 'revealed') {
-          hiddenCount++;
+        if (!currentGrid[r][c].isMine && currentGrid[r][c].state !== 'revealed') {
+          safeUnrevealed++;
         }
       }
     }
-    if (hiddenCount === config.mines && status !== 'won') {
+    if (safeUnrevealed === 0 && status !== 'won') {
       setStatus('won');
       playWin();
       setMinesLeft(0);
       
       if (gameMode === 'campaign') {
         unlockNextLevel(currentLevel);
-      } else {
+      } else if (gameMode === 'arcade') {
         const timeBonus = Math.max(0, 1000 - time * 10);
         setScore(s => s + (currentLevel * 100) + timeBonus);
+      } else if (gameMode === 'roguelite') {
+        setGold(g => g + (currentLevel * 20));
+        setTimeout(() => setAppState('shop'), 2500);
       }
       
       const duration = 3000;
@@ -569,6 +699,12 @@ export default function App() {
               ARCADE MODE
             </button>
             <button 
+              className="win95-outset bg-[#c0c0c0] px-8 py-3 text-xl font-bold active:win95-inset w-full text-purple-700" 
+              onClick={() => startGame(1, 'roguelite', true)}
+            >
+              ROGUELITE
+            </button>
+            <button 
               className="win95-outset bg-[#c0c0c0] px-8 py-3 text-xl font-bold active:win95-inset w-full" 
               onClick={() => setAppState('levels')}
             >
@@ -615,11 +751,70 @@ export default function App() {
         </div>
       )}
 
+      {/* SHOP WINDOW */}
+      {appState === 'shop' && (
+        <div className="win95-outset bg-[#c0c0c0] p-1 w-[400px] max-w-full flex flex-col shadow-2xl">
+          <div className="bg-[#000080] text-white font-bold p-1 px-2 flex justify-between items-center">
+            <span>Roguelite Shop - Floor {currentLevel} Cleared!</span>
+          </div>
+          <div className="p-4 flex flex-col gap-4">
+            <div className="bg-black text-yellow-400 font-mono text-2xl px-2 py-1 text-center border-2 border-[#808080]">
+              GOLD: {gold}
+            </div>
+            
+            <div className="grid grid-cols-1 gap-2">
+              <button 
+                className={`win95-outset p-2 flex justify-between items-center font-bold ${gold >= 50 && hp < maxHp ? 'bg-[#c0c0c0] active:win95-inset' : 'bg-[#a0a0a0] text-[#808080]'}`}
+                disabled={gold < 50 || hp >= maxHp}
+                onClick={() => { setGold(g => g - 50); setHp(h => h + 1); playReveal(); }}
+              >
+                <span>❤️ Heal 1 HP</span>
+                <span>50g</span>
+              </button>
+              
+              <button 
+                className={`win95-outset p-2 flex justify-between items-center font-bold ${gold >= 150 ? 'bg-[#c0c0c0] active:win95-inset' : 'bg-[#a0a0a0] text-[#808080]'}`}
+                disabled={gold < 150}
+                onClick={() => { setGold(g => g - 150); setMaxHp(m => m + 1); setHp(h => h + 1); playReveal(); }}
+              >
+                <span>💖 Max HP +1</span>
+                <span>150g</span>
+              </button>
+              
+              <button 
+                className={`win95-outset p-2 flex justify-between items-center font-bold ${gold >= 100 ? 'bg-[#c0c0c0] active:win95-inset' : 'bg-[#a0a0a0] text-[#808080]'}`}
+                disabled={gold < 100}
+                onClick={() => { setGold(g => g - 100); setShields(s => s + 1); playReveal(); }}
+              >
+                <span>🛡️ Shield (Block 1 Mine)</span>
+                <span>100g</span>
+              </button>
+              
+              <button 
+                className={`win95-outset p-2 flex justify-between items-center font-bold ${gold >= 75 ? 'bg-[#c0c0c0] active:win95-inset' : 'bg-[#a0a0a0] text-[#808080]'}`}
+                disabled={gold < 75}
+                onClick={() => { setGold(g => g - 75); setRadars(r => r + 1); playReveal(); }}
+              >
+                <span>📡 Radar (Reveal 3x3)</span>
+                <span>75g</span>
+              </button>
+            </div>
+            
+            <button 
+              className="win95-outset bg-[#c0c0c0] px-8 py-3 text-xl font-bold active:win95-inset w-full mt-4 text-purple-800"
+              onClick={() => startGame(currentLevel + 1, 'roguelite', false)}
+            >
+              Next Floor ➡️
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* GAME WINDOW */}
       {appState === 'playing' && (
         <div className="win95-outset bg-[#c0c0c0] p-1 flex flex-col max-w-full max-h-full shadow-2xl">
           <div className="bg-[#000080] text-white font-bold p-1 px-2 flex justify-between items-center shrink-0 mb-1">
-            <span>{gameMode === 'arcade' ? `ARCADE MODE` : `Level ${currentLevel} - Minesweeper 100`}</span>
+            <span>{gameMode === 'arcade' ? `ARCADE MODE` : gameMode === 'roguelite' ? `ROGUELITE - Floor ${currentLevel}` : `Level ${currentLevel} - Minesweeper 100`}</span>
             <button 
               className="win95-outset bg-[#c0c0c0] text-black w-6 h-6 flex items-center justify-center font-bold active:win95-inset" 
               onClick={() => setAppState('menu')}
@@ -639,6 +834,25 @@ export default function App() {
             </div>
           )}
 
+          {gameMode === 'roguelite' && (
+            <div className="bg-black text-yellow-400 font-mono text-lg px-2 py-1 mx-2 mb-1 border-2 border-[#808080] flex justify-between items-center flex-wrap gap-2">
+              <span className="text-red-500 flex items-center">
+                HP: {Array.from({ length: maxHp }).map((_, i) => (
+                  <span key={i} className="ml-1">{i < hp ? '❤️' : '🖤'}</span>
+                ))}
+              </span>
+              <span>GOLD: {gold} <span className="text-xs text-yellow-600">(x{1 + Math.floor(combo / 5) * 0.5})</span></span>
+              <span className="text-blue-400">SHIELDS: {shields}</span>
+              <button 
+                className={`win95-outset px-2 py-0.5 text-black font-bold ${radars > 0 ? 'bg-[#c0c0c0] active:win95-inset' : 'bg-[#a0a0a0] text-[#808080]'}`}
+                disabled={radars === 0 || status !== 'playing'}
+                onClick={() => setMode(m => m === 'radar' ? 'dig' : 'radar')}
+              >
+                📡 RADAR ({radars})
+              </button>
+            </div>
+          )}
+
           <div className="win95-inset p-2 m-2 mt-0 flex justify-between items-center bg-[#c0c0c0] shrink-0">
             <div className="bg-black text-red-600 font-mono text-3xl px-2 border-t-2 border-l-2 border-[#808080] border-b-2 border-r-2 border-[#ffffff] leading-none h-[40px] flex items-center justify-center" style={{ fontFamily: "'Courier New', monospace", fontWeight: 'bold' }}>
               {formatNumber(minesLeft)}
@@ -651,6 +865,8 @@ export default function App() {
                   setAppState('menu');
                 } else if (gameMode === 'arcade' && status === 'lost' && lives > 0) {
                   startGame(currentLevel, 'arcade');
+                } else if (gameMode === 'roguelite' && status === 'lost') {
+                  setAppState('menu');
                 } else {
                   initGrid(config);
                 }
@@ -668,7 +884,7 @@ export default function App() {
           <div className="flex flex-wrap justify-between items-center px-2 mb-2 gap-2 shrink-0">
             <div className="flex items-center gap-2">
               <div className="win95-inset bg-black text-[#00ff00] font-mono px-2 py-1 text-lg font-bold">
-                {gameMode === 'arcade' ? 'ARCADE' : `LEVEL ${currentLevel}`}
+                {gameMode === 'arcade' ? 'ARCADE' : gameMode === 'roguelite' ? `FLOOR ${currentLevel}` : `LEVEL ${currentLevel}`}
               </div>
               {status === 'won' && gameMode === 'campaign' && currentLevel < LEVELS.length && (
                 <button 
@@ -700,12 +916,23 @@ export default function App() {
               {status === 'lost' && gameMode === 'arcade' && lives === 0 && (
                 <div className="text-sm font-bold text-red-600">GAME OVER</div>
               )}
+              {status === 'lost' && gameMode === 'roguelite' && (
+                <div className="flex items-center gap-2">
+                  <div className="text-sm font-bold text-red-600">RUN OVER</div>
+                  <button 
+                    className="px-3 py-1 text-sm sm:text-base win95-outset font-bold bg-[#c0c0c0] text-red-800 animate-pulse"
+                    onClick={() => startGame(1, 'roguelite', true)}
+                  >
+                    Try Again
+                  </button>
+                </div>
+              )}
             </div>
             <button 
-              className={`px-4 py-2 text-base sm:text-lg win95-outset font-bold flex items-center gap-2 ${mode === 'flag' ? 'win95-inset bg-[#a0a0a0]' : 'bg-[#c0c0c0]'}`}
+              className={`px-4 py-2 text-base sm:text-lg win95-outset font-bold flex items-center gap-2 ${mode === 'flag' ? 'win95-inset bg-[#a0a0a0]' : mode === 'radar' ? 'win95-inset bg-blue-300' : 'bg-[#c0c0c0]'}`}
               onClick={() => setMode(m => m === 'dig' ? 'flag' : 'dig')}
             >
-              {mode === 'dig' ? '⛏️ Dig Mode' : '🚩 Flag Mode'}
+              {mode === 'dig' ? '⛏️ Dig Mode' : mode === 'radar' ? '📡 Radar Mode' : '🚩 Flag Mode'}
             </button>
           </div>
 
@@ -767,6 +994,8 @@ export default function App() {
                     onClick={(e) => {
                       if (mode === 'flag' && !isRevealed) {
                         toggleFlag(null, rIdx, cIdx);
+                      } else if (mode === 'radar' && !isRevealed && radars > 0) {
+                        handleRadar(rIdx, cIdx);
                       } else if (mode === 'dig' && !isRevealed) {
                         if (isFlagged) {
                           toggleFlag(null, rIdx, cIdx); // Allow unflagging in dig mode
